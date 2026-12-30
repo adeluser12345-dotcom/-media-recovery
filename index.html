@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>استعادة الوسائط الذكية</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div>
+        <h1>استعادة الوسائط الذكية</h1>
+        <p class="subtitle" id="envBadge">وضع المتصفح — جاهز للربط مع محرك Android Java</p>
+      </div>
+      <div class="actions-row">
+        <button type="button" class="btn" id="btnIndexGallery">فهرسة المعرض الحالي</button>
+        <button type="button" class="btn btn-primary" id="btnStartScan">بدء الفحص الحقيقي</button>
+        <button type="button" class="btn btn-danger" id="btnStopScan" disabled>إيقاف</button>
+      </div>
+    </header>
+
+    <section class="status-panel" aria-live="polite">
+      <div id="statusText">اختر فهرسة المعرض الحالي أولاً للمقارنة الدقيقة، ثم ابدأ فحص المجلدات.</div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+    </section>
+
+    <section class="stats-grid" aria-label="ملخص النتائج">
+      <div class="stat-card">
+        <div class="label">مرشّح للحذف (كاش/مصغّرة)</div>
+        <div class="value" id="statOrphan">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">مخفي أو غير مفهرس</div>
+        <div class="value" id="statHidden">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">محفوظ بسلة التطبيق</div>
+        <div class="value" id="statVault">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">موجود حالياً في المعرض</div>
+        <div class="value" id="statExisting">0</div>
+      </div>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="تصنيف الملفات">
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-status="orphan_cache">
+        مرشّح للحذف
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-status="hidden_unindexed">
+        مخفي / غير مفهرس
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-status="vault_archived">
+        سلة التطبيق
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-status="existing_in_gallery">
+        موجود في المعرض
+      </button>
+    </nav>
+
+    <section class="filters" aria-label="تصفية النتائج">
+      <select id="filterMediaType" class="select-input" aria-label="نوع الوسائط">
+        <option value="all">كل الأنواع (صور / فيديو / صوت)</option>
+        <option value="image">صور فقط</option>
+        <option value="video">فيديو فقط</option>
+        <option value="audio">صوت فقط</option>
+      </select>
+
+      <select id="filterQuality" class="select-input" aria-label="مستوى الدقة">
+        <option value="all">كل مستويات الدقة</option>
+        <option value="full">دقة كاملة فقط</option>
+        <option value="thumbnail">معاينة مصغّرة فقط</option>
+      </select>
+
+      <button type="button" class="btn" id="btnSelectVisible">تحديد المعروض</button>
+      <button type="button" class="btn" id="btnClearSelection">إلغاء التحديد</button>
+    </section>
+
+    <main id="mediaGrid" class="media-grid" aria-live="polite">
+      <div class="empty-state">لا توجد نتائج معروضة بعد. ابدأ الفحص لعرض الملفات المصنّفة.</div>
+    </main>
+
+    <div style="text-align: center; margin-top: 14px;">
+      <button type="button" class="btn" id="btnLoadMore" hidden>عرض دفعة إضافية</button>
+    </div>
+  </div>
+
+  <footer class="bottom-bar">
+    <div class="bottom-inner">
+      <span id="selectionSummary">المحدد: 0 ملف</span>
+      <button type="button" class="btn btn-primary" id="btnRestoreSelected" disabled>
+        استعادة المحدد
+      </button>
+    </div>
+  </footer>
+
+  <div class="modal-backdrop" id="detailModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <h2 id="modalTitle" style="font-size: 1rem;">تفاصيل الملف</h2>
+      <div id="modalPreviewWrap"></div>
+      <div id="modalMeta" class="card-meta"></div>
+      <div class="actions-row" style="justify-content: flex-end;">
+        <button type="button" class="btn btn-primary" id="btnModalRestore">استعادة هذا الملف</button>
+        <button type="button" class="btn" id="btnModalClose">إغلاق</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
