@@ -1,0 +1,290 @@
+package com.example.mediarecovery;
+
+import android.content.ContentResolver;
+import android.content.Context;
+import android.database.Cursor;
+import android.graphics.BitmapFactory;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public class MediaScannerBridge {
+    private static final int QUICK_HASH_BYTES = 64 * 1024;
+    private static final long MIN_BYTES = 1024L;
+
+    private final Context context;
+    private final WebView webView;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean stopFlag = new AtomicBoolean(false);
+    private final Set<String> galleryPaths = new HashSet<>();
+    private final Set<String> galleryHashes = new HashSet<>();
+
+    public MediaScannerBridge(Context context, WebView webView) {
+        this.context = context.getApplicationContext();
+        this.webView = webView;
+    }
+
+    @JavascriptInterface
+    public int indexGallery() {
+        galleryPaths.clear();
+        galleryHashes.clear();
+        ContentResolver resolver = context.getContentResolver();
+        Uri[] collections = new Uri[] {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        };
+        String[] projection = new String[] { MediaStore.MediaColumns.DATA };
+
+        for (Uri uri : collections) {
+            try (Cursor cursor = resolver.query(uri, projection, null, null, null)) {
+                if (cursor == null) continue;
+                int dataIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA);
+                while (cursor.moveToNext()) {
+                    if (dataIdx < 0) continue;
+                    String path = cursor.getString(dataIdx);
+                    if (path == null || path.isEmpty()) continue;
+                    galleryPaths.add(path.toLowerCase(Locale.ROOT));
+                    File file = new File(path);
+                    if (file.isFile() && file.length() >= MIN_BYTES) {
+                        String hash = computeQuickHash(file);
+                        if (!hash.isEmpty()) galleryHashes.add(hash);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return galleryPaths.size();
+    }
+
+    @JavascriptInterface
+    public void startScan() {
+        stopFlag.set(false);
+        executor.execute(() -> {
+            if (galleryPaths.isEmpty()) {
+                indexGallery();
+            }
+            File root = Environment.getExternalStorageDirectory();
+            int[] counter = new int[] { 0, 0 };
+            scanDirectory(root, false, counter);
+            emitProgress(counter[0], counter[0], "انتهى فحص التخزين المشترك: " + counter[1] + " ملف وسائط.");
+        });
+    }
+
+    @JavascriptInterface
+    public void stopScan() {
+        stopFlag.set(true);
+    }
+
+    @JavascriptInterface
+    public boolean restoreFile(String sourcePath, String detectedExt) {
+        if (sourcePath == null || sourcePath.isEmpty()) return false;
+        File src = new File(sourcePath);
+        if (!src.isFile()) return false;
+
+        String ext = (detectedExt == null || detectedExt.isEmpty()) ? "bin" : detectedExt;
+        File targetDir = new File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+            "Recovered"
+        );
+        if (!targetDir.exists() && !targetDir.mkdirs()) return false;
+
+        String base = src.getName().replaceAll("\\.[^.]+$", "");
+        if (base.isEmpty()) base = "recovered_media";
+        File dst = new File(targetDir, base + "_" + System.currentTimeMillis() + "." + ext);
+
+        try (InputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[16 * 1024];
+            int len;
+            while ((len = in.read(buf)) > 0) {
+                out.write(buf, 0, len);
+            }
+            MediaScannerConnection.scanFile(
+                context,
+                new String[] { dst.getAbsolutePath() },
+                null,
+                null
+            );
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void scanDirectory(File dir, boolean parentNomedia, int[] counter) {
+        if (stopFlag.get() || dir == null || !dir.isDirectory()) return;
+        String lowerName = dir.getName().toLowerCase(Locale.ROOT);
+        if (lowerName.equals("data") || lowerName.equals("obb")) {
+            File parent = dir.getParentFile();
+            if (parent != null && parent.getName().equalsIgnoreCase("Android")) return;
+        }
+
+        File[] children = dir.listFiles();
+        if (children == null) return;
+
+        boolean hasNomedia = parentNomedia;
+        for (File child : children) {
+            if (child.getName().equals(".nomedia")) {
+                hasNomedia = true;
+                break;
+            }
+        }
+
+        for (File child : children) {
+            if (stopFlag.get()) return;
+            if (child.isDirectory()) {
+                scanDirectory(child, hasNomedia, counter);
+            } else if (child.isFile() && child.length() >= MIN_BYTES) {
+                counter[0] += 1;
+                String[] magic = detectMagic(child);
+                if (magic == null) continue;
+
+                String path = child.getAbsolutePath();
+                String lowerPath = path.toLowerCase(Locale.ROOT);
+                String hash = computeQuickHash(child);
+                boolean inGallery = galleryPaths.contains(lowerPath) || galleryHashes.contains(hash);
+                boolean inCache = lowerPath.contains(".thumbnails")
+                    || lowerPath.contains("/cache/")
+                    || lowerPath.contains("/.cache/")
+                    || lowerPath.contains("/.trash");
+
+                String status = inGallery
+                    ? "existing_in_gallery"
+                    : (inCache ? "orphan_cache" : "hidden_unindexed");
+                String reason = inGallery
+                    ? "مطابق بالمسار أو البصمة لملف موجود حالياً في المعرض"
+                    : (inCache
+                        ? "نسخة كاش أو صورة مصغّرة بلا أصل مطابق في المعرض"
+                        : (hasNomedia ? "ملف داخل مجلد يحتوي على .nomedia" : "ملف مخفي أو غير مفهرس"));
+
+                int width = 0;
+                int height = 0;
+                if ("image".equals(magic[0])) {
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(path, opts);
+                    width = Math.max(0, opts.outWidth);
+                    height = Math.max(0, opts.outHeight);
+                }
+
+                String quality = (inCache || (width > 0 && Math.max(width, height) <= 512 && child.length() < 120 * 1024))
+                    ? "thumbnail"
+                    : "full";
+
+                try {
+                    JSONObject item = new JSONObject();
+                    item.put("id", hash.substring(0, Math.min(12, hash.length())) + "-" + counter[0]);
+                    item.put("name", child.getName());
+                    item.put("virtualPath", path);
+                    item.put("mediaType", magic[0]);
+                    item.put("detectedExt", magic[1]);
+                    item.put("mimeType", magic[2]);
+                    item.put("sizeBytes", child.length());
+                    item.put("width", width);
+                    item.put("height", height);
+                    item.put("modifiedAt", child.lastModified());
+                    item.put("quickHash", hash);
+                    item.put("status", status);
+                    item.put("quality", quality);
+                    item.put("reason", reason);
+                    item.put("previewUrl", "");
+                    counter[1] += 1;
+                    emitItem(item.toString());
+                } catch (Exception ignored) {
+                }
+
+                if (counter[0] % 25 == 0) {
+                    emitProgress(counter[0], counter[0] + 50, "تم فحص " + counter[0] + " ملفاً...");
+                }
+            }
+        }
+    }
+
+    private String[] detectMagic(File file) {
+        byte[] b = new byte[32];
+        int n;
+        try (InputStream in = new FileInputStream(file)) {
+            n = in.read(b);
+        } catch (Exception e) {
+            return null;
+        }
+        if (n < 4) return null;
+        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
+            return new String[] { "image", "jpg", "image/jpeg" };
+        }
+        if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            return new String[] { "image", "png", "image/png" };
+        }
+        if (n >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+            && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
+            return new String[] { "image", "webp", "image/webp" };
+        }
+        if (n >= 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p') {
+            return new String[] { "video", "mp4", "video/mp4" };
+        }
+        if ((b[0] == 'I' && b[1] == 'D' && b[2] == '3')
+            || ((b[0] & 0xFF) == 0xFF && (b[1] & 0xE0) == 0xE0)) {
+            return new String[] { "audio", "mp3", "audio/mpeg" };
+        }
+        return null;
+    }
+
+    private String computeQuickHash(File file) {
+        try (InputStream in = new FileInputStream(file)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            int total = 0;
+            while (total < QUICK_HASH_BYTES) {
+                int toRead = Math.min(buf.length, QUICK_HASH_BYTES - total);
+                int read = in.read(buf, 0, toRead);
+                if (read <= 0) break;
+                md.update(buf, 0, read);
+                total += read;
+            }
+            md.update(("|" + file.length() + "|").getBytes(StandardCharsets.UTF_8));
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte x : digest) {
+                sb.append(String.format(Locale.ROOT, "%02x", x & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void emitItem(String json) {
+        String quoted = JSONObject.quote(json);
+        webView.post(() -> webView.evaluateJavascript(
+            "if(window.__onNativeScanItem){window.__onNativeScanItem(" + quoted + ");}",
+            null
+        ));
+    }
+
+    private void emitProgress(int done, int total, String message) {
+        String quotedMsg = JSONObject.quote(message);
+        webView.post(() -> webView.evaluateJavascript(
+            "if(window.__onNativeScanProgress){window.__onNativeScanProgress("
+                + done + "," + total + "," + quotedMsg + ");}",
+            null
+        ));
+    }
+}
