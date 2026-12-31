@@ -31,9 +31,9 @@ jobs:
           cp -r css js app/src/main/assets/
           cp android-native/MainActivity.java app/src/main/java/com/example/mediarecovery/
           cp android-native/MediaScannerBridge.java app/src/main/java/com/example/mediarecovery/
-                     python3 -c 'import re; p="android-native/AndroidManifest.xml"; s=open(p,encoding="utf-8").read(); s=re.sub(r"\s*package=\"[^\"]*\"", "", s); open("app/src/main/AndroidManifest.xml","w",encoding="utf-8").write(s)'
+          python3 -c 'import re; p="android-native/AndroidManifest.xml"; s=open(p,encoding="utf-8").read(); s=re.sub(r"\s*package=\"[^\"]*\"", "", s); open("app/src/main/AndroidManifest.xml","w",encoding="utf-8").write(s)'
       - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --console=plain
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
