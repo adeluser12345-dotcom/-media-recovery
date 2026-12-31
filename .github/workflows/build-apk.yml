@@ -33,6 +33,7 @@ jobs:
           cp android-native/MediaScannerBridge.java app/src/main/java/com/example/mediarecovery/
           python3 - << 'PY'
           import os, re
+
           p = "android-native/AndroidManifest.xml"
           s = open(p, encoding="utf-8").read()
           s = re.sub(r'\s*package="[^"]*"', '', s)
@@ -43,23 +44,43 @@ jobs:
           for name in order:
               path = os.path.join("app/src/main/assets/js", name)
               code = open(path, encoding="utf-8").read()
-              code = re.sub(r'(?ms)^\s*import\s+.*?;[ \t]*\r?\n?', '', code)
+              code = re.sub(r'(?ms)^\s*import\s+(?:[\s\S]*?\s+from\s+)?["\'][^"\']+["\']\s*;?[ \t]*\r?\n?', '', code)
               code = re.sub(r'(?m)^\s*export\s+default\s+', '', code)
               code = re.sub(r'(?m)^\s*export\s+(?=(const|let|var|function|async\s+function|class)\b)', '', code)
+              code = re.sub(r'(?ms)^\s*export\s*\{[^}]*\}\s*;?[ \t]*\r?\n?', '', code)
               parts.append(f"// --- {name} ---\n" + code)
 
-          bundle = "(function(){\n'use strict';\n" + "\n\n".join(parts) + "\n})();\n"
+          guard = (
+              "window.addEventListener('error', function(e){"
+              "var s=document.getElementById('statusText');"
+              "if(s)s.textContent='JS ERROR: '+(e.message||e);"
+              "});\n"
+              "window.addEventListener('unhandledrejection', function(e){"
+              "var s=document.getElementById('statusText');"
+              "if(s)s.textContent='PROMISE ERROR: '+(e.reason&&e.reason.message?e.reason.message:e.reason);"
+              "});\n"
+          )
+          bundle = guard + "(function(){\n'use strict';\ntry {\n" + "\n\n".join(parts) + (
+              "\n} catch (err) {"
+              "\n  var st = document.getElementById('statusText');"
+              "\n  if (st) st.textContent = 'BOOT ERROR: ' + (err && err.message ? err.message : err);"
+              "\n}\n})();\n"
+          )
           open("app/src/main/assets/js/app.bundle.js", "w", encoding="utf-8").write(bundle)
 
           html_path = "app/src/main/assets/index.html"
           html = open(html_path, encoding="utf-8").read()
           html = re.sub(
-              r'<script[^>]*src=["\']js/app\.js["\'][^>]*></script>',
+              r'<script\b[^>]*src=["\'](?:\./)?js/app\.js["\'][^>]*>\s*</script>',
               '<script src="js/app.bundle.js"></script>',
-              html
+              html,
+              flags=re.IGNORECASE,
           )
+          if 'js/app.bundle.js' not in html:
+              html = html.replace('</body>', '<script src="js/app.bundle.js"></script>\n</body>')
           open(html_path, "w", encoding="utf-8").write(html)
           PY
+          node --check app/src/main/assets/js/app.bundle.js
 
       - name: Build Debug APK
         run: gradle assembleDebug --console=plain
