@@ -24,6 +24,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import android.graphics.Bitmap;
+import android.media.ThumbnailUtils;
+import android.os.Build;
+import android.util.Base64;
+import android.util.Size;
+import java.io.ByteArrayOutputStream;
 
 public class MediaScannerBridge {
     private static final int QUICK_HASH_BYTES = 64 * 1024;
