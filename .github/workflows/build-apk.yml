@@ -60,26 +60,7 @@ jobs:
               "if(s)s.textContent='PROMISE ERROR: '+(e.reason&&e.reason.message?e.reason.message:e.reason);"
               "});\n"
           )
-          bundle = guard + "(function(){\n'use strict';\ntry {\n" + "\n\n".join(parts) + (
-              "\n} catch (err) {"
-              "\n  var st = document.getElementById('statusText');"
-              "\n  if (st) st.textContent = 'BOOT ERROR: ' + (err && err.message ? err.message : err);"
-              "\n}\n})();\n"
-          )
-          open("app/src/main/assets/js/app.bundle.js", "w", encoding="utf-8").write(bundle)
-
-          html_path = "app/src/main/assets/index.html"
-          html = open(html_path, encoding="utf-8").read()
-          html = re.sub(
-              r'<script\b[^>]*src=["\'](?:\./)?js/app\.js["\'][^>]*>\s*</script>',
-              '<script src="js/app.bundle.js"></script>',
-              html,
-              flags=re.IGNORECASE,
-          )
-          if 'js/app.bundle.js' not in html:
-              html = html.replace('</body>', '<script src="js/app.bundle.js"></script>\n</body>')
-          open(html_path, "w", encoding="utf-8").write(html)
-                    thumb_js = (
+          thumb_js = (
               "\nsetInterval(function(){"
               "\n  if(!window.AndroidMediaScanner||!window.AndroidMediaScanner.getThumbnail)return;"
               "\n  var cards=document.querySelectorAll('[data-path],[data-virtual-path]');"
@@ -101,8 +82,25 @@ jobs:
               "\n  }"
               "\n},500);\n"
           )
-          bundle = bundle + thumb_js
+          bundle = guard + "(function(){\n'use strict';\ntry {\n" + "\n\n".join(parts) + (
+              "\n} catch (err) {"
+              "\n  var st = document.getElementById('statusText');"
+              "\n  if (st) st.textContent = 'BOOT ERROR: ' + (err && err.message ? err.message : err);"
+              "\n}\n})();\n"
+          ) + thumb_js
           open("app/src/main/assets/js/app.bundle.js", "w", encoding="utf-8").write(bundle)
+
+          html_path = "app/src/main/assets/index.html"
+          html = open(html_path, encoding="utf-8").read()
+          html = re.sub(
+              r'<script\b[^>]*src=["\'](?:\./)?js/app\.js["\'][^>]*>\s*</script>',
+              '<script src="js/app.bundle.js"></script>',
+              html,
+              flags=re.IGNORECASE,
+          )
+          if 'js/app.bundle.js' not in html:
+              html = html.replace('</body>', '<script src="js/app.bundle.js"></script>\n</body>')
+          open(html_path, "w", encoding="utf-8").write(html)
           PY
           node --check app/src/main/assets/js/app.bundle.js
 
