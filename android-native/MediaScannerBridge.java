@@ -297,5 +297,47 @@ public class MediaScannerBridge {
             null
         ));
     }
+        @JavascriptInterface
+    public String getThumbnail(String path, String mediaType) {
+        if (path == null || path.isEmpty()) return "";
+        File file = new File(path);
+        if (!file.isFile()) return "";
+
+        Bitmap bmp = null;
+        try {
+            if ("video".equals(mediaType)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    bmp = ThumbnailUtils.createVideoThumbnail(file, new Size(200, 200), null);
+                } else {
+                    bmp = ThumbnailUtils.createVideoThumbnail(
+                        path,
+                        MediaStore.Images.Thumbnails.MINI_KIND
+                    );
+                }
+            } else if ("image".equals(mediaType)) {
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(path, bounds);
+                int maxSide = Math.max(bounds.outWidth, bounds.outHeight);
+                int sample = 1;
+                while (maxSide / sample > 320) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                bmp = BitmapFactory.decodeFile(path, opts);
+            }
+            if (bmp == null) return "";
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.JPEG, 70, out);
+            bmp.recycle();
+            return "data:image/jpeg;base64,"
+                + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+        } catch (Exception e) {
+            if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+            return "";
+        }
+    }
 }
 
