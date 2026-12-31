@@ -79,6 +79,30 @@ jobs:
           if 'js/app.bundle.js' not in html:
               html = html.replace('</body>', '<script src="js/app.bundle.js"></script>\n</body>')
           open(html_path, "w", encoding="utf-8").write(html)
+                    thumb_js = (
+              "\nsetInterval(function(){"
+              "\n  if(!window.AndroidMediaScanner||!window.AndroidMediaScanner.getThumbnail)return;"
+              "\n  var cards=document.querySelectorAll('[data-path],[data-virtual-path]');"
+              "\n  var done=0;"
+              "\n  for(var i=0;i<cards.length&&done<6;i++){"
+              "\n    var c=cards[i];"
+              "\n    if(c.getAttribute('data-thumb-done'))continue;"
+              "\n    c.setAttribute('data-thumb-done','1');"
+              "\n    var p=c.getAttribute('data-path')||c.getAttribute('data-virtual-path')||'';"
+              "\n    var t=c.getAttribute('data-type')||'image';"
+              "\n    var url=window.AndroidMediaScanner.getThumbnail(p,t);"
+              "\n    if(url){"
+              "\n      var img=c.querySelector('img')||document.createElement('img');"
+              "\n      img.src=url;"
+              "\n      img.style.cssText='width:100%;height:140px;object-fit:cover;border-radius:8px;display:block;';"
+              "\n      if(!img.parentNode)c.insertBefore(img,c.firstChild);"
+              "\n    }"
+              "\n    done++;"
+              "\n  }"
+              "\n},500);\n"
+          )
+          bundle = bundle + thumb_js
+          open("app/src/main/assets/js/app.bundle.js", "w", encoding="utf-8").write(bundle)
           PY
           node --check app/src/main/assets/js/app.bundle.js
 
