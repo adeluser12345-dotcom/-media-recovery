@@ -58,11 +58,12 @@ jobs:
               '<script src="js/app.bundle.js"></script>',
               html
           )
-          open(html_path, "w", encoding="utf-8").write(html)
+          open(html_path, "w", encoding="utf-8").write  - name: Build Debug APK
           PY
-          - name: Build Debug APK
-            run: gradle assembleDebug --console=plain
 
+      - name: Build Debug APK
+        run: gradle assembleDebug --console=plain
+        
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
