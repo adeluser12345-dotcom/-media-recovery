@@ -18,9 +18,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,8 +33,8 @@ public class MediaScannerBridge {
     private final WebView webView;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean stopFlag = new AtomicBoolean(false);
-    private final Set<String> galleryPaths = new HashSet<>();
-    private final Set<String> galleryHashes = new HashSet<>();
+    private final Set<String> galleryPaths = ConcurrentHashMap.newKeySet();
+    private final Set<String> galleryHashes = ConcurrentHashMap.newKeySet();
 
     public MediaScannerBridge(Context context, WebView webView) {
         this.context = context.getApplicationContext();
@@ -53,6 +53,7 @@ public class MediaScannerBridge {
         };
         String[] projection = new String[] { MediaStore.MediaColumns.DATA };
 
+        int count = 0;
         for (Uri uri : collections) {
             try (Cursor cursor = resolver.query(uri, projection, null, null, null)) {
                 if (cursor == null) continue;
@@ -61,30 +62,32 @@ public class MediaScannerBridge {
                     if (dataIdx < 0) continue;
                     String path = cursor.getString(dataIdx);
                     if (path == null || path.isEmpty()) continue;
-                    galleryPaths.add(path.toLowerCase(Locale.ROOT));
-                    File file = new File(path);
-                    if (file.isFile() && file.length() >= MIN_BYTES) {
-                        String hash = computeQuickHash(file);
-                        if (!hash.isEmpty()) galleryHashes.add(hash);
+                    if (galleryPaths.add(path.toLowerCase(Locale.ROOT))) {
+                        count++;
                     }
                 }
             } catch (Exception ignored) {
             }
         }
-        return galleryPaths.size();
+        return count;
     }
 
     @JavascriptInterface
     public void startScan() {
         stopFlag.set(false);
+        emitProgress(0, 100, "جارٍ بدء فحص التخزين المشترك...");
         executor.execute(() -> {
             if (galleryPaths.isEmpty()) {
+                emitProgress(0, 100, "جارٍ فهرسة مسارات المعرض للمقارنة...");
                 indexGallery();
             }
             File root = Environment.getExternalStorageDirectory();
             int[] counter = new int[] { 0, 0 };
             scanDirectory(root, false, counter);
-            emitProgress(counter[0], counter[0], "انتهى فحص التخزين المشترك: " + counter[1] + " ملف وسائط.");
+            String endMsg = stopFlag.get()
+                ? "تم إيقاف الفحص عند " + counter[0] + " ملف (" + counter[1] + " ملف وسائط)."
+                : "انتهى فحص التخزين المشترك: " + counter[1] + " ملف وسائط.";
+            emitProgress(counter[0], Math.max(counter[0], 1), endMsg);
         });
     }
 
@@ -154,13 +157,18 @@ public class MediaScannerBridge {
                 scanDirectory(child, hasNomedia, counter);
             } else if (child.isFile() && child.length() >= MIN_BYTES) {
                 counter[0] += 1;
+                if (counter[0] % 25 == 0) {
+                    emitProgress(counter[0], counter[0] + 50, "تم فحص " + counter[0] + " ملفاً...");
+                }
+
                 String[] magic = detectMagic(child);
                 if (magic == null) continue;
 
                 String path = child.getAbsolutePath();
                 String lowerPath = path.toLowerCase(Locale.ROOT);
                 String hash = computeQuickHash(child);
-                boolean inGallery = galleryPaths.contains(lowerPath) || galleryHashes.contains(hash);
+                boolean inGallery = galleryPaths.contains(lowerPath)
+                    || (!hash.isEmpty() && galleryHashes.contains(hash));
                 boolean inCache = lowerPath.contains(".thumbnails")
                     || lowerPath.contains("/cache/")
                     || lowerPath.contains("/.cache/")
@@ -210,10 +218,6 @@ public class MediaScannerBridge {
                     emitItem(item.toString());
                 } catch (Exception ignored) {
                 }
-
-                if (counter[0] % 25 == 0) {
-                    emitProgress(counter[0], counter[0] + 50, "تم فحص " + counter[0] + " ملفاً...");
-                }
             }
         }
     }
@@ -237,7 +241,7 @@ public class MediaScannerBridge {
             && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
             return new String[] { "image", "webp", "image/webp" };
         }
-        if (n >= 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p') {
+                if (n >= 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p') {
             return new String[] { "video", "mp4", "video/mp4" };
         }
         if ((b[0] == 'I' && b[1] == 'D' && b[2] == '3')
@@ -288,3 +292,4 @@ public class MediaScannerBridge {
         ));
     }
 }
+
