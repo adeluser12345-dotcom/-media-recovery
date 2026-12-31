@@ -60,7 +60,8 @@ jobs:
           )
           open(html_path, "w", encoding="utf-8").write(html)
           PY
-        run: gradle assembleDebug --console=plain
+          - name: Build Debug APK
+            run: gradle assembleDebug --console=plain
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
