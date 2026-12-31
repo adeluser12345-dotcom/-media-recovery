@@ -30,6 +30,8 @@ import android.os.Build;
 import android.util.Base64;
 import android.util.Size;
 import java.io.ByteArrayOutputStream;
+import android.content.ContentValues;
+import java.io.OutputStream;
 
 public class MediaScannerBridge {
     private static final int QUICK_HASH_BYTES = 64 * 1024;
@@ -102,23 +104,103 @@ public class MediaScannerBridge {
         stopFlag.set(true);
     }
 
+        private volatile String lastRestoreError = "";
+
+    @JavascriptInterface
+    public String getLastRestoreError() {
+        return lastRestoreError;
+    }
+
     @JavascriptInterface
     public boolean restoreFile(String sourcePath, String detectedExt) {
-        if (sourcePath == null || sourcePath.isEmpty()) return false;
+        lastRestoreError = "";
+        if (sourcePath == null || sourcePath.isEmpty()) {
+            lastRestoreError = "مسار الملف المصدر فارغ.";
+            return false;
+        }
         File src = new File(sourcePath);
-        if (!src.isFile()) return false;
+        if (!src.isFile() || !src.canRead()) {
+            lastRestoreError = "تعذّر قراءة الملف المصدر؛ تأكد من منح صلاحية الوصول إلى جميع الملفات.";
+            return false;
+        }
 
-        String ext = (detectedExt == null || detectedExt.isEmpty()) ? "bin" : detectedExt;
-        File targetDir = new File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-            "Recovered"
-        );
-        if (!targetDir.exists() && !targetDir.mkdirs()) return false;
+        String ext = (detectedExt == null || detectedExt.isEmpty())
+            ? "jpg"
+            : detectedExt.toLowerCase(Locale.ROOT).replace(".", "");
+        String mime = "application/octet-stream";
+        String baseFolder = Environment.DIRECTORY_PICTURES;
+        Uri collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+
+        if ("jpg".equals(ext) || "jpeg".equals(ext)) {
+            mime = "image/jpeg";
+        } else if ("png".equals(ext)) {
+            mime = "image/png";
+        } else if ("webp".equals(ext)) {
+            mime = "image/webp";
+        } else if ("mp4".equals(ext)) {
+            mime = "video/mp4";
+            baseFolder = Environment.DIRECTORY_MOVIES;
+            collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+        } else if ("mp3".equals(ext)) {
+            mime = "audio/mpeg";
+            baseFolder = Environment.DIRECTORY_MUSIC;
+            collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+        }
 
         String base = src.getName().replaceAll("\\.[^.]+$", "");
         if (base.isEmpty()) base = "recovered_media";
-        File dst = new File(targetDir, base + "_" + System.currentTimeMillis() + "." + ext);
+        String fileName = base + "_" + System.currentTimeMillis() + "." + ext;
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentResolver resolver = context.getContentResolver();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, baseFolder + "/Recovered");
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+            Uri itemUri = null;
+            try {
+                itemUri = resolver.insert(collection, values);
+                if (itemUri == null) {
+                    throw new IllegalStateException("تعذّر إنشاء سجل الملف في MediaStore.");
+                }
+                try (InputStream in = new FileInputStream(src);
+                     OutputStream out = resolver.openOutputStream(itemUri)) {
+                    if (out == null) {
+                        throw new IllegalStateException("تعذّر فتح مجرى الكتابة.");
+                    }
+                    byte[] buf = new byte[16 * 1024];
+                    int len;
+                    while ((len = in.read(buf)) > 0) {
+                        out.write(buf, 0, len);
+                    }
+                }
+                ContentValues ready = new ContentValues();
+                ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                resolver.update(itemUri, ready, null, null);
+                return true;
+            } catch (Exception e) {
+                if (itemUri != null) {
+                    try {
+                        resolver.delete(itemUri, null, null);
+                    } catch (Exception ignored) {
+                    }
+                }
+                lastRestoreError = e.getMessage() != null ? e.getMessage() : "فشل الحفظ عبر MediaStore.";
+                return false;
+            }
+        }
+
+        File targetDir = new File(
+            Environment.getExternalStoragePublicDirectory(baseFolder),
+            "Recovered"
+        );
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            lastRestoreError = "تعذّر إنشاء مجلد Recovered.";
+            return false;
+        }
+        File dst = new File(targetDir, fileName);
         try (InputStream in = new FileInputStream(src);
              FileOutputStream out = new FileOutputStream(dst)) {
             byte[] buf = new byte[16 * 1024];
@@ -129,11 +211,12 @@ public class MediaScannerBridge {
             MediaScannerConnection.scanFile(
                 context,
                 new String[] { dst.getAbsolutePath() },
-                null,
+                new String[] { mime },
                 null
             );
             return true;
         } catch (Exception e) {
+            lastRestoreError = e.getMessage() != null ? e.getMessage() : "فشل نسخ الملف.";
             return false;
         }
     }
